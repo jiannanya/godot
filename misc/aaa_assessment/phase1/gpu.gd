@@ -88,6 +88,15 @@ func run() -> void:
 		node.scale = Vector3(1, 0.8, 1.2)
 		views[0].add_child(node)
 		meshes.append(node.multimesh)
+	# Ordinary meshes and MultiMesh must not overwrite each other's visible ID ranges.
+	var marker := MeshInstance3D.new()
+	marker.mesh = BoxMesh.new()
+	marker.position.y = -1.5
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color.BLUE
+	marker.material_override = mat
+	views[0].add_child(marker)
 	var purple := Color(1, 0, 1)
 	await sample("initial", [purple, Color.GREEN])
 	cameras[0].position.x = 20
