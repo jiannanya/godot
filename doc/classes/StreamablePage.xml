@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="StreamablePage" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		An independently loadable block of binary data.
+	</brief_description>
+	<description>
+		Save each page separately with [ResourceSaver]. Register its path with [WorldResourceScheduler] for asynchronous loading. A page can be consumed on the CPU or transferred to a [ResourcePagePool]. Avoid modifying pages concurrently with loading or rendering.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="data" type="PackedByteArray" setter="set_data" getter="get_data" default="PackedByteArray()">
+			Binary payload. Assigning data changes the revision and invalidates existing GPU offsets. For GPU transfers, use a positive length divisible by four.
+		</member>
+	</members>
+</class>

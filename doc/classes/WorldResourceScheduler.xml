@@ -43,6 +43,12 @@
 				Returns sorted paths of failed requests. A failure is remembered until the path leaves the requested area or [method retry_failed] is called.
 			</description>
 		</method>
+		<method name="get_resident_pages" qualifiers="const">
+			<return type="StreamablePage[]" />
+			<description>
+				Returns loaded [StreamablePage] resources in selection order, highest priority first. Pass this snapshot to [method ResourcePagePool.update] on the device thread. Avoid modifying page contents while the render thread is consuming the snapshot.
+			</description>
+		</method>
 		<method name="get_resident_paths" qualifiers="const">
 			<return type="PackedStringArray" />
 			<description>
@@ -80,6 +86,13 @@
 				Estimates cover only resources managed by this scheduler. Dependencies, temporary allocations, GPU memory and external references can increase actual memory use.
 			</description>
 		</method>
+		<method name="set_request_byte_limit">
+			<return type="void" />
+			<param index="0" name="bytes" type="int" />
+			<description>
+				Limits the sum of estimated costs of new requests in one update. Zero disables this limit. A resource larger than a nonzero limit is rejected. Use independently loadable pages for large assets. This limits admission based on declared estimates. Compression, caching and dependencies affect actual disk traffic.
+			</description>
+		</method>
 		<method name="update">
 			<return type="Dictionary" />
 			<param index="0" name="centers" type="Vector3i[]" />
@@ -88,7 +101,7 @@
 			<param index="3" name="prefetch" type="Vector3i[]" default="[]" />
 			<description>
 				Selects resources within [param load_radius] cells of any center on all three axes. Optional predicted centers in [param prefetch] have lower priority. Existing work within [param keep_radius] of a current center is retained at the lowest priority if the budget allows. Radii are inclusive. Requires [code]0 &lt;= load_radius &lt;= keep_radius &lt;= 16[/code]. Within each tier, ties in priority are resolved by nearest cell distance, then path.
-				Returns counts for [code]started[/code], [code]completed[/code], [code]discarded[/code] (obsolete completions), [code]evicted[/code], [code]pending[/code] (in flight), [code]queued[/code] (awaiting admission), and [code]rejected[/code] (over budget). [code]resident_bytes[/code] includes references awaiting eviction. [code]reserved_bytes[/code] includes resident and in-flight reservations.
+				Returns counts for [code]started[/code], [code]completed[/code], [code]discarded[/code] (obsolete completions), [code]evicted[/code], [code]pending[/code] (in flight), [code]queued[/code] (awaiting admission), and [code]rejected[/code] (over budget). [code]requested_bytes[/code] estimates newly started work. [code]resident_bytes[/code] includes references awaiting eviction. [code]reserved_bytes[/code] includes resident and in-flight reservations.
 			</description>
 		</method>
 	</methods>

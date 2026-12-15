@@ -57,6 +57,18 @@ void WorldResourceScheduler::set_limits(int64_t p_budget_bytes, int p_max_in_fli
 	idle_load_radius = -1;
 }
 
+void WorldResourceScheduler::set_request_byte_limit(int64_t p_bytes) {
+	ERR_FAIL_COND(!Thread::is_main_thread() || updating);
+	ERR_FAIL_COND(p_bytes < 0);
+	request_byte_limit = p_bytes;
+	idle_load_radius = -1;
+}
+
+TypedArray<StreamablePage> WorldResourceScheduler::get_resident_pages() const {
+	ERR_FAIL_COND_V(!Thread::is_main_thread(), TypedArray<StreamablePage>());
+	return resident_pages.duplicate();
+}
+
 void WorldResourceScheduler::add_resource(const Vector3i &p_cell, const String &p_path, int64_t p_estimated_bytes, int p_priority) {
 	ERR_FAIL_COND(!Thread::is_main_thread() || updating);
 	ERR_FAIL_COND(p_estimated_bytes <= 0 || p_path.is_empty());
@@ -165,6 +177,7 @@ Dictionary WorldResourceScheduler::update(const TypedArray<Vector3i> &p_centers,
 		item.value.wanted = false;
 	}
 	int64_t remaining = budget_bytes;
+	resident_pages.clear();
 	int rejected = 0;
 	LocalVector<Candidate> queue;
 	for (const Candidate &candidate : ordered) {
@@ -175,13 +188,16 @@ Dictionary WorldResourceScheduler::update(const TypedArray<Vector3i> &p_centers,
 		}
 		// The reservation is fixed until release, even when the same path enters another cell.
 		const int64_t bytes = request ? request->bytes : candidate.bytes;
-		if (bytes > remaining) {
+		if (bytes > remaining || (!request && request_byte_limit && bytes > request_byte_limit)) {
 			rejected++;
 			continue;
 		}
 		remaining -= bytes;
 		if (request) {
 			request->wanted = true;
+			if (Object::cast_to<StreamablePage>(request->resource.ptr())) {
+				resident_pages.push_back(request->resource);
+			}
 		} else {
 			queue.push_back(candidate);
 		}
@@ -218,8 +234,10 @@ Dictionary WorldResourceScheduler::update(const TypedArray<Vector3i> &p_centers,
 	}
 
 	int started = 0;
+	int64_t requested_bytes = 0;
 	for (const Candidate &candidate : queue) {
-		if (pending >= max_in_flight || started >= max_starts || candidate.bytes > budget_bytes - reserved) {
+		if (pending >= max_in_flight || started >= max_starts || candidate.bytes > budget_bytes - reserved ||
+				(request_byte_limit && candidate.bytes > request_byte_limit - requested_bytes)) {
 			break;
 		}
 		Request request;
@@ -230,12 +248,14 @@ Dictionary WorldResourceScheduler::update(const TypedArray<Vector3i> &p_centers,
 			reserved += request.bytes;
 		}
 		active.insert(candidate.path, request);
+		requested_bytes += candidate.bytes;
 		started++;
 	}
 	updating = false;
 
 	Dictionary stats;
 	stats["started"] = started;
+	stats["requested_bytes"] = requested_bytes;
 	stats["completed"] = completed.size();
 	stats["evicted"] = evicted;
 	stats["discarded"] = discarded;
@@ -303,6 +323,8 @@ WorldResourceScheduler::~WorldResourceScheduler() {
 }
 
 void WorldResourceScheduler::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_request_byte_limit", "bytes"), &WorldResourceScheduler::set_request_byte_limit);
+	ClassDB::bind_method(D_METHOD("get_resident_pages"), &WorldResourceScheduler::get_resident_pages);
 	ClassDB::bind_method(D_METHOD("set_limits", "budget_bytes", "max_in_flight", "max_starts", "max_completions"), &WorldResourceScheduler::set_limits);
 	ClassDB::bind_method(D_METHOD("add_resource", "cell", "path", "estimated_bytes", "priority"), &WorldResourceScheduler::add_resource, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("remove_cell", "cell"), &WorldResourceScheduler::remove_cell);

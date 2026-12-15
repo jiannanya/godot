@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ResourcePagePool" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A fixed-capacity GPU storage buffer for streaming binary pages.
+	</brief_description>
+	<description>
+		Create and use this object on its [RenderingDevice] thread. For the main device, use [method RenderingServer.call_on_render_thread] when needed. For a local device, call [method clear] before freeing the device. Submit all reads using the current offsets before the next update. CPU page loading and GPU uploads can be budgeted independently.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="clear">
+			<return type="void" />
+			<description>
+				Releases the storage buffer and invalidates all offsets. The pool can be initialized again.
+			</description>
+		</method>
+		<method name="get_buffer" qualifiers="const">
+			<return type="RID" />
+			<description>
+				Returns the pool-owned storage buffer for a storage buffer uniform. Do not free the returned RID directly.
+			</description>
+		</method>
+		<method name="get_offset" qualifiers="const">
+			<return type="int" />
+			<param index="0" name="page" type="StreamablePage" />
+			<description>
+				Returns the current byte offset, or [code]-1[/code] if the page is absent, incomplete or modified. A valid offset indicates a completed recording of uploads on this device. Subsequent RD commands consume them in dependency order.
+			</description>
+		</method>
+		<method name="initialize">
+			<return type="int" enum="Error" />
+			<param index="0" name="device" type="RenderingDevice" />
+			<param index="1" name="page_size" type="int" />
+			<param index="2" name="capacity" type="int" />
+			<param index="3" name="upload_bytes" type="int" />
+			<description>
+				Allocates [param capacity] equally sized slots in one buffer. Both [param page_size] and [param upload_bytes] must be positive multiples of four. Capacity is limited to 1,048,576 slots and total allocation to 128 MiB.
+			</description>
+		</method>
+		<method name="update">
+			<return type="Dictionary" />
+			<param index="0" name="pages" type="StreamablePage[]" />
+			<description>
+				Accepts a complete snapshot ordered by descending importance, such as [method WorldResourceScheduler.get_resident_pages]. Earlier unique pages claim slots first. Releases stale mappings and records up to the upload budget across remaining pages. Oversized or unaligned pages are rejected. Partial transfers remain unavailable. Returns [code]allocated_bytes[/code], [code]uploaded_bytes[/code], [code]ready[/code], [code]pending[/code], [code]evicted[/code], [code]rejected[/code], and [code]errors[/code].
+			</description>
+		</method>
+	</methods>
+</class>

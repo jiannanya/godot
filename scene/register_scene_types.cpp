@@ -152,6 +152,7 @@
 #include "scene/resources/placeholder_textures.h"
 #include "scene/resources/portable_compressed_texture.h"
 #include "scene/resources/resource_format_text.h"
+#include "scene/resources/resource_page_pool.h"
 #include "scene/resources/shader_include.h"
 #include "scene/resources/shader_include_resource_format.h"
 #include "scene/resources/shader_resource_format.h"
@@ -475,6 +476,8 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Timer);
 	GDREGISTER_CLASS(CanvasLayer);
 	GDREGISTER_CLASS(ResourcePreloader);
+	GDREGISTER_CLASS(StreamablePage);
+	GDREGISTER_CLASS(ResourcePagePool);
 	GDREGISTER_CLASS(WorldResourceScheduler);
 	GDREGISTER_CLASS(Window);
 

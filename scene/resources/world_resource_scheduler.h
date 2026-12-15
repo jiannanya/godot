@@ -32,6 +32,7 @@
 
 #include "core/io/resource.h"
 #include "core/variant/typed_array.h"
+#include "scene/resources/resource_page_pool.h"
 
 // One instance per streaming domain. Cell dimensions and resource activation belong to the caller.
 class WorldResourceScheduler : public RefCounted {
@@ -71,6 +72,8 @@ class WorldResourceScheduler : public RefCounted {
 	int max_in_flight = 4;
 	int max_starts = 2;
 	int max_completions = 4;
+	int64_t request_byte_limit = 0;
+	TypedArray<StreamablePage> resident_pages;
 	bool updating = false;
 
 	// An unchanged, settled area needs no spatial queries, sorting or loader calls.
@@ -90,6 +93,8 @@ public:
 	void add_resource(const Vector3i &p_cell, const String &p_path, int64_t p_estimated_bytes, int p_priority = 0);
 	void remove_cell(const Vector3i &p_cell);
 	void clear_cells();
+	void set_request_byte_limit(int64_t p_bytes);
+	TypedArray<StreamablePage> get_resident_pages() const;
 	Dictionary update(const TypedArray<Vector3i> &p_centers, int p_load_radius, int p_keep_radius, const TypedArray<Vector3i> &p_prefetch = TypedArray<Vector3i>());
 	Ref<Resource> get_resource(const String &p_path) const;
 	PackedStringArray get_resident_paths() const;
