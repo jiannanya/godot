@@ -884,7 +884,7 @@ float ResourceLoader::_dependency_get_progress(const String &p_path) {
 	}
 }
 
-ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const String &p_path, float *r_progress) {
+ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const String &p_path, float *r_progress, bool p_ensure_progress) {
 	bool ensure_progress = false;
 	ThreadLoadStatus status = THREAD_LOAD_IN_PROGRESS;
 	{
@@ -912,7 +912,7 @@ ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const 
 		}
 
 		// Support userland polling in a loop on the main thread.
-		if (Thread::is_main_thread() && status == THREAD_LOAD_IN_PROGRESS) {
+		if (p_ensure_progress && Thread::is_main_thread() && status == THREAD_LOAD_IN_PROGRESS) {
 			uint64_t frame = Engine::get_singleton()->get_process_frames();
 			if (frame == load_task_ptr->last_progress_check_main_thread_frame) {
 				ensure_progress = true;

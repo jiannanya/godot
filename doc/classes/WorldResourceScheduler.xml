@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WorldResourceScheduler" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Manages a budgeted set of asynchronously loaded resources around one or more grid cells.
+	</brief_description>
+	<description>
+		Register resources by integer cell coordinates and call [method update] once per frame on the main thread. Choose the cell scale in your application. For example, use [code]Vector3i((position / 64.0).floor())[/code] for 64-unit cells. The scheduler holds [Resource] references and leaves scene instantiation and activation to the caller.
+		[codeblock]
+		var streaming := WorldResourceScheduler.new()
+
+		func _ready():
+		    streaming.set_limits(256 * 1024 * 1024, 4, 2, 4)
+		    streaming.add_resource(Vector3i.ZERO, "res://terrain.res", 8388608)
+
+		func _process(_delta):
+		    var cell := Vector3i((global_position / 64.0).floor())
+		    streaming.update([cell], 1, 2)
+		[/codeblock]
+		Use this object on the main thread. Destroying it with unfinished requests can wait for [ResourceLoader]. To drain it incrementally, pass empty center and prefetch arrays until both [code]pending[/code] and [code]reserved_bytes[/code] are zero.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="add_resource">
+			<return type="void" />
+			<param index="0" name="cell" type="Vector3i" />
+			<param index="1" name="path" type="String" />
+			<param index="2" name="estimated_bytes" type="int" />
+			<param index="3" name="priority" type="int" default="0" />
+			<description>
+				Registers a resource in a cell. Accepts [code]res://[/code], [code]user://[/code], and resolvable [code]uid://[/code] paths. Repeating a path in a cell replaces the registration. A shared path is loaded once. Use the same positive byte estimate in all cells. The largest matching estimate is reserved on admission and stays fixed until release. Higher priorities are preferred within each demand tier.
+			</description>
+		</method>
+		<method name="clear_cells">
+			<return type="void" />
+			<description>
+				Removes all registrations. Continue calling [method update] to release resources and drain unfinished requests.
+			</description>
+		</method>
+		<method name="get_failed_paths" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns sorted paths of failed requests. A failure is remembered until the path leaves the requested area or [method retry_failed] is called.
+			</description>
+		</method>
+		<method name="get_resident_paths" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns sorted paths of loaded resources currently selected for use.
+			</description>
+		</method>
+		<method name="get_resource" qualifiers="const">
+			<return type="Resource" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Returns a selected loaded resource or [code]null[/code]. Does not initiate a load. References held by other objects remain valid after eviction.
+			</description>
+		</method>
+		<method name="remove_cell">
+			<return type="void" />
+			<param index="0" name="cell" type="Vector3i" />
+			<description>
+				Removes the registrations of one cell. Changes take effect on the next [method update].
+			</description>
+		</method>
+		<method name="retry_failed">
+			<return type="void" />
+			<description>
+				Forgets failures so the next [method update] can retry requests that are still needed.
+			</description>
+		</method>
+		<method name="set_limits">
+			<return type="void" />
+			<param index="0" name="budget_bytes" type="int" />
+			<param index="1" name="max_in_flight" type="int" />
+			<param index="2" name="max_starts" type="int" />
+			<param index="3" name="max_completions" type="int" />
+			<description>
+				Sets the estimated byte budget (default 256 MiB), concurrent request limit (4), starts per update (2), and combined completions and evictions per update (4). The byte budget can be zero. Other limits must be positive. Reducing a limit allows existing work to drain. In-flight requests still count even after leaving the area.
+				Estimates cover only resources managed by this scheduler. Dependencies, temporary allocations, GPU memory and external references can increase actual memory use.
+			</description>
+		</method>
+		<method name="update">
+			<return type="Dictionary" />
+			<param index="0" name="centers" type="Vector3i[]" />
+			<param index="1" name="load_radius" type="int" />
+			<param index="2" name="keep_radius" type="int" />
+			<param index="3" name="prefetch" type="Vector3i[]" default="[]" />
+			<description>
+				Selects resources within [param load_radius] cells of any center on all three axes. Optional predicted centers in [param prefetch] have lower priority. Existing work within [param keep_radius] of a current center is retained at the lowest priority if the budget allows. Radii are inclusive. Requires [code]0 &lt;= load_radius &lt;= keep_radius &lt;= 16[/code]. Within each tier, ties in priority are resolved by nearest cell distance, then path.
+				Returns counts for [code]started[/code], [code]completed[/code], [code]discarded[/code] (obsolete completions), [code]evicted[/code], [code]pending[/code] (in flight), [code]queued[/code] (awaiting admission), and [code]rejected[/code] (over budget). [code]resident_bytes[/code] includes references awaiting eviction. [code]reserved_bytes[/code] includes resident and in-flight reservations.
+			</description>
+		</method>
+	</methods>
+</class>

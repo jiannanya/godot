@@ -171,6 +171,7 @@
 #include "scene/resources/theme.h"
 #include "scene/resources/video_stream.h"
 #include "scene/resources/world_2d.h"
+#include "scene/resources/world_resource_scheduler.h"
 #include "scene/theme/theme_db.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_server.h"
@@ -474,6 +475,7 @@ void register_scene_types() {
 	GDREGISTER_CLASS(Timer);
 	GDREGISTER_CLASS(CanvasLayer);
 	GDREGISTER_CLASS(ResourcePreloader);
+	GDREGISTER_CLASS(WorldResourceScheduler);
 	GDREGISTER_CLASS(Window);
 
 	GDREGISTER_CLASS(StatusIndicator);
