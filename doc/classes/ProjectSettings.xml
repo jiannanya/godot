@@ -3027,6 +3027,11 @@
 		<member name="rendering/environment/volumetric_fog/volume_size" type="int" setter="" getter="" default="64">
 			Base size used to determine size of froxel buffer in the camera X-axis and Y-axis. The final size is scaled by the aspect ratio of the screen, so actual values may differ from what is set. Set a larger size for more detailed fog, set a smaller size for better performance.
 		</member>
+		<member name="rendering/geometry/instance_culling/min_instances" type="int" setter="" getter="" default="0">
+			Enables experimental GPU frustum culling for eligible 3D [MultiMesh] surfaces with at least this many active instances. A value of [code]0[/code] disables the feature. Requires restarting the engine.
+			Forward+ can compact visible instance indices and draw indirectly for opaque triangle surfaces. The original [code]INSTANCE_ID[/code] is preserved. The order of instances within a draw may change. This can improve performance for large batches that are only partially visible. The extra compute and vertex work can reduce performance for other workloads.
+			Materials that displace vertices, transparent passes, shadow maps, reflection probes, multiview, and user-supplied indirect command buffers use the existing rendering path. Other rendering methods ignore this setting.
+		</member>
 		<member name="rendering/gl_compatibility/driver" type="String" setter="" getter="" default="&quot;opengl3&quot;">
 			Sets the driver to be used by the renderer when using the Compatibility renderer. Editing this property has no effect in the default configuration, as first-party platforms each have platform-specific overrides. Use those overrides to configure the driver for each platform.
 			This can be overridden using the [code]--rendering-driver &lt;driver&gt;[/code] command line argument.

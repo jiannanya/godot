@@ -340,8 +340,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	if constexpr (p_pass_mode == PASS_MODE_DEPTH_MATERIAL) {
 		push_constant.uv_offset = Math::make_half_float(p_params->uv_offset.y) << 16;
 		push_constant.uv_offset |= Math::make_half_float(p_params->uv_offset.x);
-	} else {
-		push_constant.uv_offset = 0;
 	}
 
 	bool should_request_redraw = false;
@@ -593,6 +591,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				push_constant.multimesh_motion_vectors_previous_offset = 0;
 			}
 
+			// A separate shadow mesh can have different index ranges. Its depth draw stays direct.
+			const uint32_t cull_draw = element_info.cull_draw && mesh_surface == surf->surface && instance_culling.is_ready() ? element_info.cull_draw : 0;
+			if constexpr (p_pass_mode != PASS_MODE_DEPTH_MATERIAL) {
+				push_constant.uv_offset = cull_draw ? instance_culling.get_visible_offset(cull_draw) + 1 : 0;
+			}
+
 			size_t push_constant_size = 0;
 			if (pipeline_key.ubershader) {
 				push_constant_size = sizeof(SceneState::PushConstant);
@@ -617,6 +621,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					WARN_PRINT("Indirect draws are not supported when emulating point size.");
 				}
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
+			} else if (cull_draw) {
+				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), instance_culling.get_command_buffer(), instance_culling.get_command_offset(cull_draw), 1, 0);
 			} else if (indirect) {
 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 			} else {
@@ -812,6 +818,54 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 			curr_gpu_ptr[p_render_list] = nullptr;
 		}
 	}
+}
+
+void RenderForwardClustered::_prepare_instance_culling(const RenderDataRD *p_render_data) {
+	RendererRD::MeshStorage *storage = RendererRD::MeshStorage::get_singleton();
+	const RenderSceneDataRD *view = p_render_data->scene_data;
+	instance_culling.begin_view(view->cam_projection, view->cam_transform, view->taa_jitter);
+
+	RenderList &opaque = render_list[RENDER_LIST_OPAQUE];
+	RenderList &motion = render_list[RENDER_LIST_MOTION];
+	HashMap<GeometryInstanceSurfaceDataCache *, uint32_t> motion_draws;
+	for (uint32_t i = 0; i < opaque.elements.size(); i++) {
+		GeometryInstanceSurfaceDataCache *surface = opaque.elements[i];
+		const GeometryInstanceForwardClustered *inst = surface->owner;
+		const uint32_t flags = inst->base_flags;
+		if (!(flags & INSTANCE_DATA_FLAG_MULTIMESH) || inst->instance_count < cull_min_instances ||
+				(flags & (INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT | INSTANCE_DATA_FLAG_PARTICLES))) {
+			continue;
+		}
+
+		// Compaction reorders instances and relies on the original surface bounds.
+		const SceneShaderForwardClustered::ShaderData *shader = surface->shader;
+		if ((surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || surface->primitive != RSE::PRIMITIVE_TRIANGLES ||
+				shader->uses_vertex || shader->uses_position || shader->writes_modelview_or_projection || shader->skips_vertex_transform ||
+				shader->uses_world_coordinates || shader->uses_point_size || shader->uses_z_clip_scale || shader->stencil_enabled ||
+				instance_culling.is_fully_visible(inst->transformed_aabb)) {
+			continue;
+		}
+
+		const RID multimesh = inst->data->base;
+		const uint32_t stride = 3 + int(bool(flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR)) + int(bool(flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA));
+		uint32_t current, previous;
+		storage->_multimesh_get_motion_vectors_offsets(multimesh, current, previous);
+		RenderElementInfo &info = opaque.element_info[i];
+		info.cull_draw = instance_culling.add(storage->_multimesh_get_buffer_rd_rid(multimesh), inst->instance_count, stride, current,
+				inst->transform, storage->mesh_surface_get_aabb(surface->surface), storage->mesh_surface_get_vertices_drawn_count(surface->surface, info.lod_index));
+		if (info.cull_draw && (surface->color_pass_inclusion_mask & COLOR_PASS_FLAG_MOTION_VECTORS)) {
+			motion_draws.insert(surface, uint32_t(info.cull_draw));
+		}
+	}
+	// The same surface can appear in the depth and motion lists in a different order.
+	if (!motion_draws.is_empty()) {
+		for (uint32_t i = 0; i < motion.elements.size(); i++) {
+			if (const uint32_t *draw = motion_draws.getptr(motion.elements[i])) {
+				motion.element_info[i].cull_draw = *draw;
+			}
+		}
+	}
+	instance_culling.dispatch();
 }
 
 void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
@@ -2007,6 +2061,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
+	if (cull_min_instances && !is_reflection_probe && p_render_data->scene_data->view_count == 1) {
+		_prepare_instance_culling(p_render_data);
+	}
 
 	RD::get_singleton()->draw_command_end_label();
 
@@ -3894,6 +3951,9 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 	}
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
 
+	if (cull_min_instances) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 39, instance_culling.get_visible_buffer()));
+	}
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
 }
 
@@ -4108,6 +4168,9 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 		uniforms.push_back(u);
 	}
 
+	if (cull_min_instances) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 39, instance_culling.get_visible_buffer()));
+	}
 	if (scene_shader.default_shader_sdfgi_rd.is_null()) {
 		// The variant for SDF from the default material should only be retrieved when SDFGI is required.
 		ERR_FAIL_NULL_V(scene_shader.default_material_shader_ptr, RID());
@@ -5300,6 +5363,15 @@ RenderForwardClustered::RenderForwardClustered() {
 		}
 #endif
 
+		cull_min_instances = MAX(0, int(GLOBAL_GET("rendering/geometry/instance_culling/min_instances")));
+		if (cull_min_instances) {
+			if (instance_culling.initialize()) {
+				defines += "\n#define GPU_INSTANCE_CULLING\n";
+			} else {
+				WARN_PRINT("GPU instance culling unavailable. Using direct draws.");
+				cull_min_instances = 0;
+			}
+		}
 		scene_shader.init(defines);
 	}
 

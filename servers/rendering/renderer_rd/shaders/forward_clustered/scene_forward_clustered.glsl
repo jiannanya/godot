@@ -6,6 +6,7 @@
 
 /* Include half precision types. */
 #include "../half_inc.glsl"
+#define SCENE_VERTEX_STAGE
 #include "scene_forward_clustered_inc.glsl"
 
 #define SHADER_IS_SRGB false

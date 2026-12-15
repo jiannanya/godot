@@ -463,8 +463,11 @@ public:
 		return s->lod_count > 0;
 	}
 
-	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface) const {
+	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface, uint32_t p_lod = 0) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (p_lod > 0) {
+			return s->lods[p_lod - 1].index_count;
+		}
 		return s->index_count ? s->index_count : s->vertex_count;
 	}
 

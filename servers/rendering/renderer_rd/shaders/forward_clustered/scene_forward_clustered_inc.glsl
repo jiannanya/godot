@@ -25,7 +25,7 @@
 
 layout(push_constant, std430) uniform DrawCall {
 	uint instance_index;
-	uint uv_offset;
+	uint uv_offset; // Packed UVs for the material pass, otherwise a one-based visible ID offset.
 	uint multimesh_motion_vectors_current_offset;
 	uint multimesh_motion_vectors_previous_offset;
 #ifdef UBERSHADER
@@ -164,13 +164,32 @@ layout(constant_id = 2) const bool sc_emulate_point_size = false;
 #ifdef POINT_SIZE_USED
 
 #define VERTEX_INDEX (sc_emulate_point_size ? gl_InstanceIndex : gl_VertexIndex)
-#define INSTANCE_INDEX (sc_emulate_point_size ? (gl_VertexIndex / 6) : gl_InstanceIndex)
+#define RAW_INSTANCE_INDEX (sc_emulate_point_size ? (gl_VertexIndex / 6) : gl_InstanceIndex)
 
 #else
 
 #define VERTEX_INDEX gl_VertexIndex
-#define INSTANCE_INDEX gl_InstanceIndex
+#define RAW_INSTANCE_INDEX gl_InstanceIndex
 
+#endif
+
+#if defined(GPU_INSTANCE_CULLING) && defined(SCENE_VERTEX_STAGE)
+layout(set = 1, binding = 39, std430) restrict readonly buffer VisibleInstances {
+	uint ids[];
+}
+visible_instances;
+
+int source_instance_index() {
+#ifndef MODE_RENDER_MATERIAL
+	if (draw_call.uv_offset != 0u) {
+		return int(visible_instances.ids[draw_call.uv_offset - 1u + uint(gl_InstanceIndex)]);
+	}
+#endif
+	return RAW_INSTANCE_INDEX;
+}
+#define INSTANCE_INDEX source_instance_index()
+#else
+#define INSTANCE_INDEX RAW_INSTANCE_INDEX
 #endif
 
 #define REFLECTION_MULTIPLIER 1.0
