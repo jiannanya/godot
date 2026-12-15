@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+config/name="Godot AAA assessment probe"
+run/main_scene="res://probe.tscn"
+
+[display]
+window/size/viewport_width=64
+window/size/viewport_height=64
+window/vsync/vsync_mode=0
+
+[physics]
+3d/physics_engine="Jolt Physics"
+3d/run_on_separate_thread=false
+common/physics_ticks_per_second=60
+
+[rendering]
+renderer/rendering_method="forward_plus"
