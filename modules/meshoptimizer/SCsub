@@ -5,6 +5,7 @@ Import("env")
 Import("env_modules")
 
 env_meshoptimizer = env_modules.Clone()
+env_meshoptimizer.GLSL_HEADER("mesh_cluster.glsl")
 
 # Thirdparty source files
 

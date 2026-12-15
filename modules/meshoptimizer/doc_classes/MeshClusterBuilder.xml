@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MeshClusterBuilder" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Builds and draws a two-level hierarchy of indexed triangle pages.
+	</brief_description>
+	<description>
+		Experimental position-only geometry path provided by the meshoptimizer module. Build each material surface separately. Save the page payloads independently and retain the group metadata for streaming decisions. Keep the parent available until every requested child is ready. The supplied raster shader displays geometric normals.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="build" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="vertices" type="PackedVector3Array" />
+			<param index="1" name="indices" type="PackedInt32Array" />
+			<description>
+				Returns [code]pages[/code], an array of [StreamablePage], and [code]groups[/code], an array of dictionaries. Each group contains [code]bounds[/code], [code]leaf_bounds[/code], object-space simplification [code]error[/code], a [code]parent[/code] page index and a contiguous [code]first_child[/code] and [code]child_count[/code] range. Leaves contain at most 64 vertices and 124 triangles. Up to four neighboring leaves share one simplified parent.
+			</description>
+		</method>
+		<method name="create_raster_shader" qualifiers="static">
+			<return type="RID" />
+			<param index="0" name="device" type="RenderingDevice" />
+			<description>
+				Creates a shader on [param device] for procedural triangle rendering. Bind the [ResourcePagePool] storage buffer at set 0, binding 0. Use an empty vertex format and one color attachment. Free the returned shader using [method RenderingDevice.free_rid] after use.
+			</description>
+		</method>
+		<method name="decode" qualifiers="static">
+			<return type="ArrayMesh" />
+			<param index="0" name="page" type="StreamablePage" />
+			<description>
+				Decodes a position and index page to an [ArrayMesh] for CPU access or regular rendering.
+			</description>
+		</method>
+		<method name="draw_group" qualifiers="static">
+			<return type="int" />
+			<param index="0" name="pool" type="ResourcePagePool" />
+			<param index="1" name="draw_list" type="int" />
+			<param index="2" name="parent" type="StreamablePage" />
+			<param index="3" name="children" type="StreamablePage[]" />
+			<param index="4" name="projected_error" type="float" />
+			<param index="5" name="pixel_threshold" type="float" />
+			<param index="6" name="clip_from_local" type="Projection" />
+			<description>
+				Draws the group selected by [method select_offsets] using the supplied local-to-clip transform. Before calling, bind the pipeline created with [method create_raster_shader] and the matching page pool uniform set on the active draw list. Returns the number of emitted draws.
+			</description>
+		</method>
+		<method name="select_offsets" qualifiers="static">
+			<return type="PackedInt32Array" />
+			<param index="0" name="pool" type="ResourcePagePool" />
+			<param index="1" name="parent" type="StreamablePage" />
+			<param index="2" name="children" type="StreamablePage[]" />
+			<param index="3" name="projected_error" type="float" />
+			<param index="4" name="pixel_threshold" type="float" />
+			<description>
+				Returns the byte offsets of all children when their full set is resident and [param projected_error] exceeds [param pixel_threshold]. Otherwise returns the parent offset when available. Pass the children of this parent in their original order and use [code]null[/code] for missing entries. A threshold of zero requests maximum detail. Project the group error to pixels before calling.
+			</description>
+		</method>
+	</methods>
+</class>
