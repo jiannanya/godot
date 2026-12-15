@@ -366,7 +366,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		if (shadow_pass || p_pass_mode == PASS_MODE_DEPTH) { //regular depth pass can use these too
 			material_uniform_set = surf->material_uniform_set_shadow;
 			shader = surf->shader_shadow;
-			mesh_surface = surf->surface_shadow;
+			// GPU LOD commands describe the original surface, which can differ from the shadow mesh.
+			mesh_surface = (element_info.cull_draw & RendererRD::GPUScene::DRAW_FLAG) ? surf->surface : surf->surface_shadow;
 
 		} else {
 #ifdef DEBUG_ENABLED
@@ -592,7 +593,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 
 			// A separate shadow mesh can have different index ranges. Its depth draw stays direct.
-			const uint32_t cull_draw = element_info.cull_draw && mesh_surface == surf->surface && instance_culling.is_ready() ? element_info.cull_draw : 0;
+			const bool scene_draw = (element_info.cull_draw & RendererRD::GPUScene::DRAW_FLAG) && gpu_scene.is_ready();
+			const uint32_t cull_draw = !(element_info.cull_draw & RendererRD::GPUScene::DRAW_FLAG) && mesh_surface == surf->surface && instance_culling.is_ready() ? element_info.cull_draw : 0;
 			if constexpr (p_pass_mode != PASS_MODE_DEPTH_MATERIAL) {
 				push_constant.uv_offset = cull_draw ? instance_culling.get_visible_offset(cull_draw) + 1 : 0;
 			}
@@ -607,6 +609,21 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				push_constant_size = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
 			}
 
+			if (scene_draw) {
+				const uint32_t first = element_info.cull_draw & ~RendererRD::GPUScene::DRAW_FLAG;
+				for (uint32_t lod = 0; lod < gpu_scene.get_level_count(first); lod++) {
+					if (lod) {
+						index_array_rd = mesh_storage->mesh_surface_get_index_array(mesh_surface, lod);
+						RD::get_singleton()->draw_list_bind_index_array(draw_list, index_array_rd);
+						prev_index_array_rd = index_array_rd;
+					}
+					push_constant.uv_offset = gpu_scene.get_visible_offset(first + lod) + 1;
+					RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
+					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), gpu_scene.get_command_buffer(), gpu_scene.get_command_offset(first + lod), 1, 0);
+				}
+				i += element_info.repeat - 1;
+				continue;
+			}
 			RD::get_singleton()->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
 
 			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
@@ -820,6 +837,14 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 	}
 }
 
+bool RenderForwardClustered::_supports_gpu_scene(const GeometryInstanceSurfaceDataCache *p_surface) const {
+	const GeometryInstanceForwardClustered *inst = p_surface->owner;
+	return inst->data->base_type == RSE::INSTANCE_MESH && inst->mesh_instance.is_null() && inst->data->skeleton.is_null() &&
+			p_surface->primitive == RSE::PRIMITIVE_TRIANGLES && !(p_surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) &&
+			p_surface->shader->uses_shared_shadow_material() && !p_surface->shader->skips_vertex_transform &&
+			RendererRD::MeshStorage::get_singleton()->mesh_surface_get_lod_count(p_surface->surface) < RendererRD::GPUScene::MAX_LEVELS;
+}
+
 void RenderForwardClustered::_prepare_instance_culling(const RenderDataRD *p_render_data) {
 	RendererRD::MeshStorage *storage = RendererRD::MeshStorage::get_singleton();
 	const RenderSceneDataRD *view = p_render_data->scene_data;
@@ -828,7 +853,7 @@ void RenderForwardClustered::_prepare_instance_culling(const RenderDataRD *p_ren
 	RenderList &opaque = render_list[RENDER_LIST_OPAQUE];
 	RenderList &motion = render_list[RENDER_LIST_MOTION];
 	HashMap<GeometryInstanceSurfaceDataCache *, uint32_t> motion_draws;
-	for (uint32_t i = 0; i < opaque.elements.size(); i++) {
+	for (uint32_t i = 0; cull_min_instances && i < opaque.elements.size(); i++) {
 		GeometryInstanceSurfaceDataCache *surface = opaque.elements[i];
 		const GeometryInstanceForwardClustered *inst = surface->owner;
 		const uint32_t flags = inst->base_flags;
@@ -863,6 +888,31 @@ void RenderForwardClustered::_prepare_instance_culling(const RenderDataRD *p_ren
 			if (const uint32_t *draw = motion_draws.getptr(motion.elements[i])) {
 				motion.element_info[i].cull_draw = *draw;
 			}
+		}
+	}
+	if (gpu_scene_view) {
+		gpu_scene.begin_view(view, instance_culling.get_visible_count());
+		// The ordinary render lists are sorted by material, surface and pipeline. Each existing
+		// instancing run becomes one set of GPU LOD buckets. The two lists have separate indices.
+		for (RenderList *list : { &opaque, &motion }) {
+			for (uint32_t i = 0; i < list->elements.size(); i += list->element_info[i].repeat) {
+				GeometryInstanceSurfaceDataCache *surface = list->elements[i];
+				if (!_supports_gpu_scene(surface)) {
+					continue;
+				}
+				RenderElementInfo &info = list->element_info[i];
+				info.cull_draw = gpu_scene.add_batch(surface->surface, info.repeat);
+				if (info.cull_draw) {
+					for (uint32_t j = 0; j < info.repeat; j++) {
+						GeometryInstanceForwardClustered *owner = list->elements[i + j]->owner;
+						gpu_scene.add_instance(owner->scene_slot, owner->transformed_aabb, owner->lod_model_scale * owner->lod_bias, j);
+					}
+				}
+			}
+		}
+		// Both consumers share one vertex-stage ID descriptor. Reserve before recording either list.
+		if (instance_culling.reserve_visible(gpu_scene.get_visible_end())) {
+			gpu_scene.dispatch(instance_culling.get_visible_buffer());
 		}
 	}
 	instance_culling.dispatch();
@@ -1163,13 +1213,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		GeometryInstanceSurfaceDataCache *surf = inst->surface_caches;
 
-		float lod_distance = 0.0;
-
-		if (p_render_data->scene_data->cam_orthogonal) {
-			lod_distance = 1.0;
-		} else {
-			lod_distance = inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
-		}
+		float lod_distance = p_render_data->scene_data->cam_orthogonal ? 1.0f : -1.0f;
 
 		if (unlikely(inst->transform_status != GeometryInstanceForwardClustered::TransformStatus::NONE && frame > inst->prev_transform_change_frame && inst->prev_transform_change_frame)) {
 			inst->prev_transform = inst->transform;
@@ -1181,8 +1225,15 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			surf->sort.uses_lightmap = 0;
 			surf->uses_lightmap_specular = false;
 
-			// LOD
-			if (p_render_data->scene_data->screen_mesh_lod_threshold > 0.0 && mesh_storage->mesh_surface_has_lod(surf->surface)) {
+			// Keep all levels of an eligible surface in one run. On allocation failure level zero
+			// remains a valid direct draw for the entire run.
+			const bool has_lod = p_render_data->scene_data->screen_mesh_lod_threshold > 0.0 && mesh_storage->mesh_surface_has_lod(surf->surface);
+			const bool gpu_lod = has_lod && gpu_scene_view && p_render_list == RENDER_LIST_OPAQUE && p_pass_mode == PASS_MODE_COLOR &&
+					fade_alpha >= FADE_ALPHA_PASS_THRESHOLD && _supports_gpu_scene(surf);
+			if (has_lod && !gpu_lod) {
+				if (lod_distance < 0) {
+					lod_distance = inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
+				}
 				uint32_t indices = 0;
 				surf->sort.lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, indices);
 				if (p_render_data->render_info) {
@@ -2052,6 +2103,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
+	gpu_scene_view = gpu_scene_enabled && !is_reflection_probe && !is_multiview && get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi, using_motion_pass);
 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
 	render_list[RENDER_LIST_MOTION].sort_by_key();
@@ -2061,7 +2113,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
-	if (cull_min_instances && !is_reflection_probe && p_render_data->scene_data->view_count == 1) {
+	if ((cull_min_instances || gpu_scene_view) && !is_reflection_probe && p_render_data->scene_data->view_count == 1) {
 		_prepare_instance_culling(p_render_data);
 	}
 
@@ -2285,6 +2337,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags(needs_pre_resolve ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
 
 		RD::get_singleton()->draw_command_end_label();
+
+		// A resolved MSAA depth sample need not be conservative. Do not reuse depth from a
+		// different frame, an incomplete render region or another eye.
+		if (gpu_scene_view && !use_msaa && (p_render_data->render_region == Rect2i() || p_render_data->render_region == Rect2i(Point2i(), rb->get_internal_size()))) {
+			gpu_scene.refine(instance_culling.get_visible_buffer(), rb->get_depth_texture(0), rb->get_internal_size());
+		}
 
 		if (use_msaa) {
 			RENDER_TIMESTAMP("Resolve Depth Pre-Pass (MSAA)");
@@ -3951,7 +4009,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 	}
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
 
-	if (cull_min_instances) {
+	if (cull_min_instances || gpu_scene_enabled) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 39, instance_culling.get_visible_buffer()));
 	}
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
@@ -4168,7 +4226,7 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 		uniforms.push_back(u);
 	}
 
-	if (cull_min_instances) {
+	if (cull_min_instances || gpu_scene_enabled) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 39, instance_culling.get_visible_buffer()));
 	}
 	if (scene_shader.default_shader_sdfgi_rd.is_null()) {
@@ -5161,6 +5219,7 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_lightmap_capt
 void RenderForwardClustered::geometry_instance_free(RenderGeometryInstance *p_geometry_instance) {
 	GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_geometry_instance);
 	ERR_FAIL_NULL(ginstance);
+	gpu_scene.release(ginstance->scene_slot);
 	if (ginstance->lightmap_sh != nullptr) {
 		geometry_instance_lightmap_sh.free(ginstance->lightmap_sh);
 	}
@@ -5364,12 +5423,20 @@ RenderForwardClustered::RenderForwardClustered() {
 #endif
 
 		cull_min_instances = MAX(0, int(GLOBAL_GET("rendering/geometry/instance_culling/min_instances")));
-		if (cull_min_instances) {
+		gpu_scene_enabled = GLOBAL_GET("rendering/geometry/gpu_scene/enabled");
+		if (cull_min_instances || gpu_scene_enabled) {
 			if (instance_culling.initialize()) {
-				defines += "\n#define GPU_INSTANCE_CULLING\n";
+				if (gpu_scene_enabled && !gpu_scene.initialize(GLOBAL_GET("rendering/geometry/gpu_scene/use_hzb"))) {
+					WARN_PRINT("GPU Scene unavailable. Using ordinary mesh draws.");
+					gpu_scene_enabled = false;
+				}
+				if (cull_min_instances || gpu_scene_enabled) {
+					defines += "\n#define GPU_INSTANCE_CULLING\n";
+				}
 			} else {
 				WARN_PRINT("GPU instance culling unavailable. Using direct draws.");
 				cull_min_instances = 0;
+				gpu_scene_enabled = false;
 			}
 		}
 		scene_shader.init(defines);

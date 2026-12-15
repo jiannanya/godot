@@ -458,6 +458,14 @@ public:
 		return surface->vertex_count;
 	}
 
+	_FORCE_INLINE_ uint32_t mesh_surface_get_lod_count(void *p_surface) const {
+		return static_cast<Mesh::Surface *>(p_surface)->lod_count;
+	}
+
+	_FORCE_INLINE_ float mesh_surface_get_lod_error(void *p_surface, uint32_t p_lod) const {
+		return static_cast<Mesh::Surface *>(p_surface)->lods[p_lod - 1].edge_length;
+	}
+
 	_FORCE_INLINE_ bool mesh_surface_has_lod(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->lod_count > 0;

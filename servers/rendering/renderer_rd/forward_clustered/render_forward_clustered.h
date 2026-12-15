@@ -38,6 +38,7 @@
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
+#include "servers/rendering/renderer_rd/gpu_scene.h"
 #include "servers/rendering/renderer_rd/instance_culling.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -463,6 +464,10 @@ private:
 	static RenderForwardClustered *singleton;
 
 	RendererRD::InstanceCulling instance_culling;
+	RendererRD::GPUScene gpu_scene;
+	bool gpu_scene_enabled = false;
+	bool gpu_scene_view = false;
+	bool _supports_gpu_scene(const GeometryInstanceSurfaceDataCache *p_surface) const;
 	uint32_t cull_min_instances = 0;
 	void _prepare_instance_culling(const RenderDataRD *p_render_data);
 
@@ -594,6 +599,7 @@ private:
 		bool store_transform_cache = true;
 		RID transforms_uniform_set;
 		uint32_t instance_count = 0;
+		uint32_t scene_slot = RendererRD::GPUScene::INVALID_SLOT;
 		uint32_t trail_steps = 1;
 		bool can_sdfgi = false;
 		bool using_projectors = false;

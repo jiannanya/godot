@@ -3027,6 +3027,13 @@
 		<member name="rendering/environment/volumetric_fog/volume_size" type="int" setter="" getter="" default="64">
 			Base size used to determine size of froxel buffer in the camera X-axis and Y-axis. The final size is scaled by the aspect ratio of the screen, so actual values may differ from what is set. Set a larger size for more detailed fog, set a smaller size for better performance.
 		</member>
+		<member name="rendering/geometry/gpu_scene/enabled" type="bool" setter="" getter="" default="false">
+			Enables experimental GPU selection of mesh LODs for eligible [MeshInstance3D] objects in Forward+. Restart the editor for changes to take effect. The renderer retains object bounds across views and uses indirect draws for each compatible material, mesh surface and LOD. This may increase the number of draw commands.
+			Skinned and deformed geometry, transparent materials, special shader modes, shadow views, reflection probes and multiview keep their existing rendering paths. For [MultiMesh], see [member rendering/geometry/instance_culling/min_instances].
+		</member>
+		<member name="rendering/geometry/gpu_scene/use_hzb" type="bool" setter="" getter="" default="true">
+			If enabled with [member rendering/geometry/gpu_scene/enabled], uses a hierarchical depth buffer to reject occluded meshes after the current frame's depth prepass. Requires a full single-sample view and a depth prepass. May increase render time in open areas. Restart the editor for changes to take effect.
+		</member>
 		<member name="rendering/geometry/instance_culling/min_instances" type="int" setter="" getter="" default="0">
 			Enables experimental GPU frustum culling for eligible 3D [MultiMesh] surfaces with at least this many active instances. A value of [code]0[/code] disables the feature. Requires restarting the engine.
 			Forward+ can compact visible instance indices and draw indirectly for opaque triangle surfaces. The original [code]INSTANCE_ID[/code] is preserved. The order of instances within a draw may change. This can improve performance for large batches that are only partially visible. The extra compute and vertex work can reduce performance for other workloads.

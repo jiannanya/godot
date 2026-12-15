@@ -89,6 +89,8 @@ public:
 	// Returns a one-based handle. Zero always means to use the original direct draw.
 	uint32_t add(RID p_transforms, uint32_t p_count, uint32_t p_stride, uint32_t p_transform_offset, const Transform3D &p_world, const AABB &p_bounds, uint32_t p_element_count);
 	void dispatch();
+	_FORCE_INLINE_ uint32_t get_visible_count() const { return total; }
+	bool reserve_visible(uint32_t p_count) { return _reserve(visible, visible_capacity, p_count, sizeof(uint32_t), false); }
 
 	_FORCE_INLINE_ bool is_ready() const { return ready; }
 	_FORCE_INLINE_ RID get_visible_buffer() const { return visible; }
